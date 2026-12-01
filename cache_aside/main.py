@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import asyncpg
 import os, random
+import asyncio
 import redis.asyncio as redis
 from fastapi import FastAPI, HTTPException, Response
 from dotenv import load_dotenv
@@ -13,6 +14,11 @@ load_dotenv()
 MODE = os.getenv("CACHE_MODE", "aside")
 BASE_TTL = int(os.getenv("BASE_TTL", "60"))
 JITTER = os.getenv("JITTER", "1") == "1"
+
+#0 by default: no fake delay.
+DB_LATENCY_MS = int(os.getenv("DB_LATENCY_MS", "0"))
+
+stats = {"hits": 0, "neg_hits": 0, "misses": 0, "db_reads": 0}
 
 #Negative cache periode
 NEG_TTL = int(os.getenv("NEG_TTL", "15"))
@@ -47,6 +53,9 @@ def to_dict(row):
 
 
 async def db_get(pid):
+    stats["db_reads"] += 1
+    if DB_LATENCY_MS:
+        await asyncio.sleep(DB_LATENCY_MS / 1000)
     row = await app.state.pool.fetchrow("SELECT id, name, price, stock, description FROM products WHERE id=$1", pid)
 
     return to_dict(row)
@@ -58,7 +67,8 @@ def key(pid):
 @app.get("/products/{pid}")
 
 
-async def get_product(pid: int, response: Response):    
+async def get_product(pid: int, response: Response):   
+
     r = app.state.r
     if MODE == "none":
         row = await db_get(pid)
@@ -70,10 +80,13 @@ async def get_product(pid: int, response: Response):
     #print("CACHE HIT" if cached is not None else "CACHE MISS")
     if cached is not None:
         if cached == NEG:
+            stats["neg_hits"] += 1
             raise HTTPException(404)
         response.headers["X-Cache"] = "HIT"
+        stats["hits"] += 1
         return json.loads(cached)
-
+    
+    stats["misses"] += 1
     row = await db_get(pid)
     if row is None:
         await r.set(key(pid),NEG,ex=NEG_TTL)
@@ -118,7 +131,17 @@ async def delete_product(pid: int):
     return {"deleted": pid}
 
 
+@app.get("/stats")
+async def get_stats():
+    reads = stats["hits"] + stats["neg_hits"] + stats["misses"]
+    ratio = (stats["hits"] + stats["neg_hits"]) / reads if reads else 0
+    return {**stats, "reads": reads, "hit_ratio": round(ratio, 4)}
 
 
+@app.post("/stats/reset")
+async def reset_stats():
+    for k in stats:
+        stats[k] = 0
+    return {"ok": True}
 
 
