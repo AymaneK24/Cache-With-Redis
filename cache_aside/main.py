@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-
+MODE = os.getenv("CACHE_MODE", "aside")
 BASE_TTL = int(os.getenv("BASE_TTL", "60"))
 JITTER = os.getenv("JITTER", "1") == "1"
 
@@ -60,6 +60,12 @@ def key(pid):
 
 async def get_product(pid: int, response: Response):    
     r = app.state.r
+    if MODE == "none":
+        row = await db_get(pid)
+        response.headers["X-Cache"] = "BYPASS"
+        if row is None:
+            raise HTTPException(404)
+        return row
     cached = await r.get(key(pid))
     #print("CACHE HIT" if cached is not None else "CACHE MISS")
     if cached is not None:
@@ -84,12 +90,18 @@ class ProductUpdate(BaseModel):
 
 @app.put("/products/{pid}")
 async def update_product(pid: int, body: ProductUpdate):
+
     row = to_dict(await app.state.pool.fetchrow("""UPDATE products SET name=$1, price=$2, stock=$3, updated_at=now()
            WHERE id=$4 RETURNING id, name, price, stock, description""", body.name, body.price, body.stock, pid))
 
     if row is None:
         raise HTTPException(404)
-    await app.state.r.delete(key(pid))
+
+    r = app.state.r
+    if MODE == "aside":
+        await app.state.r.delete(key(pid))
+    elif MODE == "writethrough":
+        await r.set(key(pid), json.dumps(row), ex=ttl())
     return row
 
 
@@ -99,8 +111,9 @@ async def delete_product(pid: int):
 
     if res == "DELETE 0":
         raise HTTPException(404)
-    
-    await app.state.r.delete(key(pid))
+
+    if MODE != "none":
+        await app.state.r.delete(key(pid))
 
     return {"deleted": pid}
 
