@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 load_dotenv()
 
-MODE = os.getenv("CACHE_MODE", "aside")
+MODE = os.getenv("CACHE_MODE", "aside") # none | ttl | aside | writethrough
 BASE_TTL = int(os.getenv("BASE_TTL", "60"))
 JITTER = os.getenv("JITTER", "1") == "1"
 
