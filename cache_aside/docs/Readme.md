@@ -6,7 +6,7 @@ A small product API that puts Redis in front of PostgreSQL, built to answer one 
 
 The service can run in four cache modes, so the same code and the same load test can be compared strategy by strategy.
 
-![Read latency by run](public/image.png)
+![Read latency by run](../public/image.png)
 
 ## What is in here
 
